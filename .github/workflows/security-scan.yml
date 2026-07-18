@@ -93,7 +93,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check semgrep==1.170.0
 
       - name: Scan source code with Semgrep CE
-        run: semgrep scan --config auto --sarif --output semgrep-results.sarif --metrics off
+        run: semgrep scan --config p/security-audit --sarif --output semgrep-results.sarif --metrics off
 
       - name: Retain Semgrep SARIF artifact
         if: always() && hashFiles('semgrep-results.sarif') != ''
