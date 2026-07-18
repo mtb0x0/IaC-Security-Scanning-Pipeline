@@ -19,6 +19,7 @@ on:
 
 # Apply least-privilege permissions to every job in this workflow.
 permissions:
+  actions: read
   contents: read
   security-events: write
 

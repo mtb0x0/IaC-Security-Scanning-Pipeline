@@ -123,6 +123,7 @@ on:
     - cron: "0 0 * * 1"
 
 permissions:
+  actions: read
   contents: read
   security-events: write
 
@@ -184,7 +185,7 @@ For maximum immutability, reference a full commit SHA and use an automated depen
 
 ### Permissions and secrets
 
-The caller must grant `contents: read` and `security-events: write`; a reusable workflow cannot elevate the token permissions supplied by its caller. No secrets are required for this pipeline, and the caller deliberately does not use `secrets: inherit`.
+The caller must grant `actions: read`, `contents: read`, and `security-events: write`; a reusable workflow cannot elevate the token permissions supplied by its caller. `actions: read` allows SARIF processing to inspect the workflow run and is required for private repositories. No secrets are required for this pipeline, and the caller deliberately does not use `secrets: inherit`.
 
 Pull requests from forks may receive a read-only token and may not be able to upload SARIF. Do not switch to `pull_request_target` merely to obtain write permissions: running untrusted fork code in that context can expose privileged credentials or repository access.
 
@@ -242,8 +243,9 @@ The workflow deliberately uses least-privilege permissions:
 
 ```yaml
 permissions:
+  actions: read
   contents: read
   security-events: write
 ```
 
-`contents: read` permits checkout, while `security-events: write` permits SARIF uploads to Code scanning. The jobs do not receive permission to modify repository contents, packages, deployments, pull requests, or organization settings.
+`actions: read` permits SARIF processing to inspect the current workflow run, `contents: read` permits checkout, and `security-events: write` permits SARIF uploads to Code scanning. The jobs do not receive permission to modify repository contents, packages, deployments, pull requests, or organization settings.
