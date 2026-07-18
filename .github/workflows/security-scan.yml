@@ -56,7 +56,7 @@ jobs:
       # Publish Trivy findings to Code scanning in the repository Security tab.
       - name: Upload Trivy SARIF results
         if: inputs.github_code_scanning_enabled && always() && hashFiles('trivy-results.sarif') != ''
-        uses: github/codeql-action/upload-sarif@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
+        uses: github/codeql-action/upload-sarif@7188fc363630916deb702c7fdcf4e481b751f97a # v4
         with:
           sarif_file: trivy-results.sarif
           category: trivy
