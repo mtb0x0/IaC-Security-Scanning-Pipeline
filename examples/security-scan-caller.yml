@@ -22,3 +22,6 @@ jobs:
     with:
       # Keep only CodeQL-supported languages present in this repository.
       codeql_languages: javascript-typescript,python,go
+      # Leave false for portable private-repository scans; set true only where
+      # GitHub Code Security/Code Scanning is available and enabled.
+      github_code_scanning_enabled: false

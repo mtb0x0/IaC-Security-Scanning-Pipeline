@@ -2,9 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A production-oriented GitHub Actions security pipeline that continuously scans a repository for vulnerable dependencies, leaked secrets, Infrastructure as Code (IaC) misconfigurations, and application-code vulnerabilities.
+A production-oriented GitHub Actions security pipeline that continuously scans public or private repositories for vulnerable dependencies, leaked secrets, Infrastructure as Code (IaC) misconfigurations, and application-code vulnerabilities.
 
-The workflow publishes findings as SARIF to GitHub's **Security → Code scanning** interface, giving developers one place to triage and remediate security issues.
+The default portable mode retains findings as downloadable SARIF workflow artifacts and works in private repositories without GitHub Code Security. An optional integration mode publishes findings to GitHub's **Security → Code scanning** interface when that feature is available.
 
 ## Why this matters
 
@@ -44,6 +44,12 @@ Results are uploaded to GitHub Code scanning under the `codeql` category.
 
 The central repository contains no application source code, so direct runs skip CodeQL and use Trivy to self-scan the workflow files. CodeQL runs when a target repository invokes the reusable workflow and supplies `codeql_languages`.
 
+### Semgrep CE portable source analysis
+
+Private repositories without GitHub Code Security use Semgrep Community Edition for source-code static analysis. Its SARIF report is retained as the `semgrep-sarif` workflow artifact for 30 days. Trivy results are retained as `trivy-sarif` in both modes.
+
+Set `github_code_scanning_enabled: true` only for a public repository or a private repository where GitHub Code Security is licensed and enabled. In that mode, the workflow uses CodeQL and uploads Trivy results to the Security tab instead of running Semgrep CE.
+
 ## When it runs
 
 The workflow starts automatically on:
@@ -52,18 +58,18 @@ The workflow starts automatically on:
 - Any pull request targeting `main` or `master`.
 - A weekly schedule at 00:00 UTC every Monday.
 
-The Trivy and CodeQL jobs have no dependency on each other, so GitHub Actions can run them concurrently.
+The Trivy job and the selected source-analysis job (Semgrep CE or CodeQL) have no dependency on each other, so GitHub Actions can run them concurrently.
 
 ## Prerequisites
 
 Before deploying the workflow, ensure that:
 
 1. The project is hosted on GitHub and GitHub Actions is enabled.
-2. GitHub Code scanning is available for the repository. It is available for public repositories and for private repositories with an applicable GitHub Code Security/GitHub Advanced Security license.
-3. The repository allows the actions referenced by the workflow under **Settings → Actions → General**.
-4. The repository's default branch is named `main` or `master`, or the trigger configuration is updated accordingly.
+2. The repository allows the actions referenced by the workflow under **Settings → Actions → General**.
+3. The repository's default branch is named `main` or `master`, or the trigger configuration is updated accordingly.
+4. GitHub Code scanning is required only when `github_code_scanning_enabled` is set to `true`.
 
-No cloud credentials, API keys, or custom GitHub secrets are required. The workflow uses the short-lived `GITHUB_TOKEN` with only `contents: read` and `security-events: write` permissions.
+No cloud credentials, API keys, or custom GitHub secrets are required. The workflow uses the short-lived `GITHUB_TOKEN` with only `actions: read`, `contents: read`, and `security-events: write` permissions. The portable Semgrep job narrows its job-level token to `contents: read`.
 
 ## Deploying it to another repository
 
@@ -136,6 +142,7 @@ jobs:
     uses: mannytzan/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
     with:
       codeql_languages: javascript-typescript,python,go
+      github_code_scanning_enabled: false
 ```
 
 Change `codeql_languages` in each caller to include only the CodeQL-supported languages present in that repository. For example:
@@ -146,6 +153,11 @@ with:
 ```
 
 Valid identifiers include `javascript-typescript`, `python`, `go`, `java-kotlin`, `c-cpp`, `csharp`, `ruby`, `swift`, and `actions`. The reusable workflow runs CodeQL autobuild so compiled languages such as Go can be extracted. Repositories with specialized or multi-step builds may need a dedicated workflow with manual build commands.
+
+`github_code_scanning_enabled` controls the reporting engine:
+
+- `false` (default): Trivy and Semgrep CE run without GitHub Code Security, and SARIF files are retained as workflow artifacts.
+- `true`: CodeQL runs and SARIF is uploaded to GitHub Code scanning. This requires a public repository or a private repository with GitHub Code Security licensed and enabled.
 
 ### Deployment steps
 
