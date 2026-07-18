@@ -143,7 +143,7 @@ with:
   codeql_languages: python
 ```
 
-Valid identifiers include `javascript-typescript`, `python`, `go`, `java-kotlin`, `c-cpp`, `csharp`, `ruby`, `swift`, and `actions`. Some compiled languages may require a different CodeQL build mode than the reusable workflow's current `none` mode; validate language and build-mode support before enabling them.
+Valid identifiers include `javascript-typescript`, `python`, `go`, `java-kotlin`, `c-cpp`, `csharp`, `ruby`, `swift`, and `actions`. The reusable workflow runs CodeQL autobuild so compiled languages such as Go can be extracted. Repositories with specialized or multi-step builds may need a dedicated workflow with manual build commands.
 
 ### Deployment steps
 
