@@ -1,0 +1,72 @@
+name: Multi-Layer Security Scan
+
+# Scan changes to the primary branches and rescan weekly for newly disclosed CVEs.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 0 * * 1" # Every Monday at 00:00 UTC.
+
+# Apply least-privilege permissions to every job in this workflow.
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # This job runs independently and in parallel with CodeQL.
+  trivy:
+    name: Trivy filesystem scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Scan dependencies, embedded secrets/API keys, and all supported IaC types.
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: "0" # Findings are reported in GitHub Security without suppressing upload.
+          hide-progress: true
+
+      # Publish Trivy findings to Code scanning in the repository Security tab.
+      - name: Upload Trivy SARIF results
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+  # This job runs independently and in parallel with Trivy.
+  codeql:
+    name: CodeQL analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Initialize all requested languages with the broader security query suite.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript,python,go
+          queries: security-extended
+          build-mode: none
+
+      # Analyze the initialized databases and publish results to GitHub Security.
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: codeql
