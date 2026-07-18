@@ -1,5 +1,7 @@
 # IaC Security Scanning Pipeline
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A production-oriented GitHub Actions security pipeline that continuously scans a repository for vulnerable dependencies, leaked secrets, Infrastructure as Code (IaC) misconfigurations, and application-code vulnerabilities.
 
 The workflow publishes findings as SARIF to GitHub's **Security → Code scanning** interface, giving developers one place to triage and remediate security issues.
@@ -249,3 +251,11 @@ permissions:
 ```
 
 `actions: read` permits SARIF processing to inspect the current workflow run, `contents: read` permits checkout, and `security-events: write` permits SARIF uploads to Code scanning. The jobs do not receive permission to modify repository contents, packages, deployments, pull requests, or organization settings.
+
+## Security
+
+Report suspected vulnerabilities privately according to [SECURITY.md](SECURITY.md). Do not include credentials, private source code, or sensitive SARIF findings in public issues.
+
+## License
+
+This project is available under the [MIT License](LICENSE).
