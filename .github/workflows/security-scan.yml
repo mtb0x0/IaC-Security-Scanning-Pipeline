@@ -59,6 +59,9 @@ jobs:
   # This job runs independently and in parallel with Trivy.
   codeql:
     name: CodeQL analysis
+    # Direct runs scan this workflow-only repository with Trivy. CodeQL runs for callers
+    # where workflow_call supplies a real target-repository language configuration.
+    if: inputs.codeql_languages != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

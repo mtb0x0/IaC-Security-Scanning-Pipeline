@@ -34,13 +34,15 @@ Only `HIGH` and `CRITICAL` findings are included in the SARIF report. Results ar
 
 ### CodeQL analysis
 
-CodeQL performs semantic static analysis using the `security-extended` query suite. The current configuration analyzes:
+CodeQL performs semantic static analysis using the `security-extended` query suite. Reusable callers can configure:
 
 - JavaScript and TypeScript
 - Python
 - Go
 
 Results are uploaded to GitHub Code scanning under the `codeql` category.
+
+The central repository contains no application source code, so direct runs skip CodeQL and use Trivy to self-scan the workflow files. CodeQL runs when a target repository invokes the reusable workflow and supplies `codeql_languages`.
 
 ## When it runs
 
