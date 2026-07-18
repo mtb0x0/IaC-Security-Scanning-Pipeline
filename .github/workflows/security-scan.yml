@@ -2,6 +2,14 @@ name: Multi-Layer Security Scan
 
 # Scan changes to the primary branches and rescan weekly for newly disclosed CVEs.
 on:
+  # Allow other repositories to invoke this pipeline as a reusable workflow.
+  workflow_call:
+    inputs:
+      codeql_languages:
+        description: Comma-separated CodeQL language identifiers to analyze.
+        required: false
+        type: string
+        default: javascript-typescript,python,go
   push:
     branches: [main, master]
   pull_request:
@@ -61,7 +69,8 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: javascript-typescript,python,go
+          # Use the caller's languages, or the local defaults for direct/scheduled runs.
+          languages: ${{ inputs.codeql_languages || 'javascript-typescript,python,go' }}
           queries: security-extended
           build-mode: none
 

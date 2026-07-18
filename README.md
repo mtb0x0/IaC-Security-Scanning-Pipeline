@@ -90,6 +90,104 @@ No cloud credentials, API keys, or custom GitHub secrets are required. The workf
 
 5. Review findings under **Security → Code scanning**. Use the `trivy` and `codeql` categories to filter by scanner.
 
+## Reusable organization-wide deployment
+
+The primary workflow also supports GitHub's `workflow_call` event, so it can act as a centrally maintained security workflow. Each application or infrastructure repository contains only a small caller file, while scanner configuration remains in this repository.
+
+This model provides:
+
+- One central location for scanner upgrades and policy improvements.
+- Consistent Trivy and CodeQL settings across repositories.
+- Repository-specific triggers, schedules, and CodeQL languages.
+- Smaller deployment files that are easy to distribute with organization tooling.
+
+### Caller workflow required in each repository
+
+Copy [`examples/security-scan-caller.yml`](examples/security-scan-caller.yml) into every target repository as:
+
+```text
+.github/workflows/security-scan.yml
+```
+
+The complete caller is intentionally small:
+
+```yaml
+name: Organization Security Scan
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 0 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  security-scan:
+    uses: mannytzan/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
+    with:
+      codeql_languages: javascript-typescript,python,go
+```
+
+Change `codeql_languages` in each caller to include only the CodeQL-supported languages present in that repository. For example:
+
+```yaml
+with:
+  codeql_languages: python
+```
+
+Valid identifiers include `javascript-typescript`, `python`, `go`, `java-kotlin`, `c-cpp`, `csharp`, `ruby`, `swift`, and `actions`. Some compiled languages may require a different CodeQL build mode than the reusable workflow's current `none` mode; validate language and build-mode support before enabling them.
+
+### Deployment steps
+
+1. Keep this central repository accessible to every target repository. Public repositories can reference it directly. For a private central repository, configure organization Actions access under **Settings → Actions → General** so target repositories can use its reusable workflows.
+2. Copy the caller template into `.github/workflows/security-scan.yml` in each target repository.
+3. Edit its branch names and `codeql_languages` value for that repository.
+4. Commit and merge the caller file.
+5. Confirm the first run under **Actions → Organization Security Scan**.
+6. Confirm uploaded alerts under **Security → Code scanning**.
+7. Add the resulting checks to an organization or repository branch ruleset if they must block merges.
+
+The `schedule` trigger must remain in every caller repository. Scheduled events only start workflows stored in the repository where the schedule is declared; a schedule in this central repository cannot initiate scans of other repositories.
+
+### Rolling it out across an organization
+
+For a small number of repositories, copy and commit the caller manually. At larger scale, automate pull requests containing the caller file with the GitHub CLI, GitHub API, an internal repository-management tool, or an organization repository template.
+
+Use organization rulesets to require the resulting status checks on protected branches. A ruleset can enforce execution, but it does not by itself place an arbitrary caller workflow into every existing repository.
+
+Track deployment with a repository inventory containing at least:
+
+- Repository name and owner.
+- Default branch.
+- Languages enabled for CodeQL.
+- Caller workflow version.
+- Last successful scheduled scan.
+- Code scanning/license availability.
+- Exception owner and expiration date, when applicable.
+
+### Versioning and supply-chain safety
+
+The example references `@main` so repositories immediately receive updates from this central workflow. That is convenient during initial development, but a mutable branch is not the strongest production control.
+
+For production, publish reviewed release tags and update callers to a version such as:
+
+```yaml
+uses: mannytzan/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@v1
+```
+
+For maximum immutability, reference a full commit SHA and use an automated dependency process to propose reviewed SHA updates. Test central workflow changes in a non-production repository before advancing the organization-wide release tag.
+
+### Permissions and secrets
+
+The caller must grant `contents: read` and `security-events: write`; a reusable workflow cannot elevate the token permissions supplied by its caller. No secrets are required for this pipeline, and the caller deliberately does not use `secrets: inherit`.
+
+Pull requests from forks may receive a read-only token and may not be able to upload SARIF. Do not switch to `pull_request_target` merely to obtain write permissions: running untrusted fork code in that context can expose privileged credentials or repository access.
+
 ## Recommended repository configuration
 
 For stronger enforcement, create a branch ruleset for `main` and/or `master` after the workflow has run at least once:

@@ -1,0 +1,23 @@
+name: Organization Security Scan
+
+# Copy this file to .github/workflows/security-scan.yml in each target repository.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 0 * * 1" # Every Monday at 00:00 UTC.
+
+# A called workflow cannot elevate permissions granted by its caller.
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  security-scan:
+    # Pin to a release tag or commit SHA for production use when one is available.
+    uses: mannytzan/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
+    with:
+      # Keep only CodeQL-supported languages present in this repository.
+      codeql_languages: javascript-typescript,python,go
