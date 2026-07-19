@@ -30,7 +30,7 @@ Trivy scans the complete checked-out repository for:
 - Secrets and API keys.
 - Misconfigurations across all IaC types supported by Trivy.
 
-Only `HIGH` and `CRITICAL` findings are included in the SARIF report. Results are uploaded to GitHub Code scanning under the `trivy` category.
+Only `HIGH` and `CRITICAL` findings are included in the SARIF report. Portable mode retains the report as the `trivy-sarif` artifact; integration mode also uploads it to GitHub Code scanning under the `trivy` category.
 
 ### CodeQL analysis
 
@@ -42,7 +42,7 @@ CodeQL performs semantic static analysis using the `security-extended` query sui
 
 Results are uploaded to GitHub Code scanning under the `codeql` category.
 
-The central repository contains no application source code, so direct runs skip CodeQL and use Trivy to self-scan the workflow files. CodeQL runs when a target repository invokes the reusable workflow and supplies `codeql_languages`.
+The central repository contains no application source code, so direct runs use Trivy and Semgrep CE to self-scan the repository. CodeQL runs only when a target repository enables GitHub Code Scanning mode and supplies `codeql_languages`.
 
 ### Semgrep CE portable source analysis
 
@@ -73,22 +73,25 @@ No cloud credentials, API keys, or custom GitHub secrets are required. The workf
 
 ## Deploying it to another repository
 
-1. Copy `security-scan.yml` into the target repository at:
+1. Ensure this central repository is public, or configure GitHub Actions access if it remains private.
+
+2. Copy [`examples/security-scan-caller.yml`](examples/security-scan-caller.yml) into the target repository at:
 
    ```text
    .github/workflows/security-scan.yml
    ```
 
-2. Update the CodeQL language list to match the target repository:
+3. Keep `github_code_scanning_enabled: false` for portable private-repository scanning. If GitHub Code Security is available and enabled, set it to `true` and update the CodeQL language list:
 
    ```yaml
    with:
-     languages: javascript-typescript,python,go
+     codeql_languages: javascript-typescript,python,go
+     github_code_scanning_enabled: true
    ```
 
    Remove languages the repository does not use and add any supported languages it does use. See GitHub's CodeQL documentation for valid language identifiers and build-mode requirements.
 
-3. Commit and push the file to `main` or `master`:
+4. Commit and push the file to `main` or `master`:
 
    ```bash
    git add .github/workflows/security-scan.yml
@@ -96,9 +99,9 @@ No cloud credentials, API keys, or custom GitHub secrets are required. The workf
    git push
    ```
 
-4. Open the repository's **Actions** tab and select **Multi-Layer Security Scan** to monitor the first run.
+5. Open the repository's **Actions** tab and select **Organization Security Scan** to monitor the first run.
 
-5. Review findings under **Security → Code scanning**. Use the `trivy` and `codeql` categories to filter by scanner.
+6. In portable mode, download `trivy-sarif` and `semgrep-sarif` from the run's **Artifacts** section. In integration mode, review the `trivy` and `codeql` categories under **Security → Code scanning**.
 
 ## Reusable organization-wide deployment
 
@@ -107,7 +110,7 @@ The primary workflow also supports GitHub's `workflow_call` event, so it can act
 This model provides:
 
 - One central location for scanner upgrades and policy improvements.
-- Consistent Trivy and CodeQL settings across repositories.
+- Consistent Trivy plus Semgrep CE or CodeQL settings across repositories.
 - Repository-specific triggers, schedules, and CodeQL languages.
 - Smaller deployment files that are easy to distribute with organization tooling.
 
@@ -201,7 +204,7 @@ For maximum immutability, reference a full commit SHA and use an automated depen
 
 ### Permissions and secrets
 
-The caller must grant `actions: read`, `contents: read`, and `security-events: write`; a reusable workflow cannot elevate the token permissions supplied by its caller. `actions: read` allows SARIF processing to inspect the workflow run and is required for private repositories. No secrets are required for this pipeline, and the caller deliberately does not use `secrets: inherit`.
+Portable mode needs only `contents: read`. Integration mode must additionally grant `actions: read` and `security-events: write`; a reusable workflow cannot elevate the permissions supplied by its caller. No secrets are required, and the caller deliberately does not use `secrets: inherit`.
 
 Pull requests from forks may receive a read-only token and may not be able to upload SARIF. Do not switch to `pull_request_target` merely to obtain write permissions: running untrusted fork code in that context can expose privileged credentials or repository access.
 
@@ -212,7 +215,7 @@ For stronger enforcement, create a branch ruleset for `main` and/or `master` aft
 1. Open **Settings → Rules → Rulesets**.
 2. Create or edit a branch ruleset targeting the protected branches.
 3. Require pull requests and required status checks.
-4. Select the Trivy and CodeQL workflow checks as required checks.
+4. Select the Trivy and active source-analysis check (Semgrep CE or CodeQL) as required checks.
 5. Prevent bypassing the ruleset except for designated administrators or emergency roles.
 
 The current Trivy step uses `exit-code: "0"`, which guarantees SARIF upload and treats findings as reportable security alerts rather than an automatic build failure. To make `HIGH` or `CRITICAL` Trivy findings block a pull request, change it to:
@@ -221,7 +224,7 @@ The current Trivy step uses `exit-code: "0"`, which guarantees SARIF upload and 
 exit-code: "1"
 ```
 
-The SARIF upload step uses `if: always()` so results can still be published when the scanner reports findings.
+The artifact step uses `if: always()` so a generated SARIF report is retained even when another scanner step fails. Security-tab upload runs only when integration mode is explicitly enabled.
 
 ## Customization
 
@@ -264,7 +267,7 @@ permissions:
   security-events: write
 ```
 
-`actions: read` permits SARIF processing to inspect the current workflow run, `contents: read` permits checkout, and `security-events: write` permits SARIF uploads to Code scanning. The jobs do not receive permission to modify repository contents, packages, deployments, pull requests, or organization settings.
+`contents: read` permits checkout. In integration mode, `actions: read` permits SARIF processing to inspect the current run and `security-events: write` permits Code scanning uploads. The Semgrep CE job explicitly narrows its token to `contents: read`. No job can modify repository contents, packages, deployments, pull requests, or organization settings.
 
 ## Security
 

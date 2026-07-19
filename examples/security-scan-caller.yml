@@ -9,11 +9,10 @@ on:
   schedule:
     - cron: "0 0 * * 1" # Every Monday at 00:00 UTC.
 
-# A called workflow cannot elevate permissions granted by its caller.
+# Portable mode needs only contents: read. When enabling GitHub Code Scanning,
+# also grant actions: read and security-events: write here.
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 jobs:
   security-scan:
