@@ -4,7 +4,7 @@
 
 A production-oriented GitHub Actions security pipeline that continuously scans public or private repositories for vulnerable dependencies, leaked secrets, Infrastructure as Code (IaC) misconfigurations, and application-code vulnerabilities.
 
-The default portable mode retains findings as downloadable SARIF workflow artifacts and works in private repositories without GitHub Code Security. An optional integration mode publishes findings to GitHub's **Security → Code scanning** interface when that feature is available.
+The default portable mode shows readable findings in the Actions run summary and retains both text and SARIF reports as downloadable artifacts. It works in private repositories without GitHub Code Security. An optional integration mode also publishes findings to GitHub's **Security → Code scanning** interface when that feature is available.
 
 ## Why this matters
 
@@ -30,7 +30,7 @@ Trivy scans the complete checked-out repository for:
 - Secrets and API keys.
 - Misconfigurations across all IaC types supported by Trivy.
 
-Only `HIGH` and `CRITICAL` findings are included in the SARIF report. Portable mode retains the report as the `trivy-sarif` artifact; integration mode also uploads it to GitHub Code scanning under the `trivy` category.
+Only `HIGH` and `CRITICAL` findings are included. The workflow writes a readable table to the Actions summary and retains `trivy-report.txt` plus `trivy-results.sarif` in the `trivy-sarif` artifact. Integration mode also uploads SARIF to GitHub Code scanning under the `trivy` category.
 
 ### CodeQL analysis
 
@@ -46,9 +46,22 @@ The central repository contains no application source code, so direct runs use T
 
 ### Semgrep CE portable source analysis
 
-Private repositories without GitHub Code Security use Semgrep Community Edition for source-code static analysis. Its SARIF report is retained as the `semgrep-sarif` workflow artifact for 30 days. Trivy results are retained as `trivy-sarif` in both modes.
+Private repositories without GitHub Code Security use Semgrep Community Edition for source-code static analysis. The workflow writes readable results to the Actions summary and retains `semgrep-report.txt` plus `semgrep-results.sarif` in the `semgrep-sarif` artifact. Both scanner artifacts are retained for 30 days.
 
 Set `github_code_scanning_enabled: true` only for a public repository or a private repository where GitHub Code Security is licensed and enabled. In that mode, the workflow uses CodeQL and uploads Trivy results to the Security tab instead of running Semgrep CE.
+
+## Reviewing results
+
+Open the repository's **Actions** tab, select the latest security scan run, and open **Summary** to read the Trivy and Semgrep sections directly. When a scanner has no matching findings, the summary explicitly says `No findings` rather than presenting an empty report.
+
+For download or automation, use the run's **Artifacts** section:
+
+| Artifact | Human-readable file | Machine-readable file |
+| --- | --- | --- |
+| `trivy-sarif` | `trivy-report.txt` | `trivy-results.sarif` |
+| `semgrep-sarif` | `semgrep-report.txt` | `semgrep-results.sarif` |
+
+The `.txt` files are intended for manual review. SARIF is structured JSON intended for security platforms, IDE extensions, and other automation; an empty SARIF `results` array means the scanner found no matching issues.
 
 ## When it runs
 
@@ -101,7 +114,7 @@ No cloud credentials, API keys, or custom GitHub secrets are required. The workf
 
 5. Open the repository's **Actions** tab and select **Organization Security Scan** to monitor the first run.
 
-6. In portable mode, download `trivy-sarif` and `semgrep-sarif` from the run's **Artifacts** section. In integration mode, review the `trivy` and `codeql` categories under **Security → Code scanning**.
+6. Read the scanner sections on the run summary or download the `.txt` files from `trivy-sarif` and `semgrep-sarif`. In integration mode, also review the `trivy` and `codeql` categories under **Security → Code scanning**.
 
 ## Reusable organization-wide deployment
 
@@ -159,7 +172,7 @@ Valid identifiers include `javascript-typescript`, `python`, `go`, `java-kotlin`
 
 `github_code_scanning_enabled` controls the reporting engine:
 
-- `false` (default): Trivy and Semgrep CE run without GitHub Code Security, and SARIF files are retained as workflow artifacts.
+- `false` (default): Trivy and Semgrep CE run without GitHub Code Security; readable summaries, text reports, and SARIF reports are retained with the workflow run.
 - `true`: CodeQL runs and SARIF is uploaded to GitHub Code scanning. This requires a public repository or a private repository with GitHub Code Security licensed and enabled.
 
 ### Deployment steps
@@ -218,13 +231,13 @@ For stronger enforcement, create a branch ruleset for `main` and/or `master` aft
 4. Select the Trivy and active source-analysis check (Semgrep CE or CodeQL) as required checks.
 5. Prevent bypassing the ruleset except for designated administrators or emergency roles.
 
-The current Trivy step uses `exit-code: "0"`, which guarantees SARIF upload and treats findings as reportable security alerts rather than an automatic build failure. To make `HIGH` or `CRITICAL` Trivy findings block a pull request, change it to:
+The current Trivy step uses `exit-code: "0"`, which preserves report generation and treats findings as reviewable security results rather than an automatic build failure. To make `HIGH` or `CRITICAL` Trivy findings block a pull request, change it to:
 
 ```yaml
 exit-code: "1"
 ```
 
-The artifact step uses `if: always()` so a generated SARIF report is retained even when another scanner step fails. Security-tab upload runs only when integration mode is explicitly enabled.
+The artifact steps use `if: always()` so generated text and SARIF reports are retained even when another scanner step fails. Security-tab upload runs only when integration mode is explicitly enabled.
 
 ## Customization
 
