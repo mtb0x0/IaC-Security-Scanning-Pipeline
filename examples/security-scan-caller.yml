@@ -17,7 +17,7 @@ permissions:
 jobs:
   security-scan:
     # Pin to a release tag or commit SHA for production use when one is available.
-    uses: mannytzan/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
+    uses: mtb0x0/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
     with:
       # Keep only CodeQL-supported languages present in this repository.
       codeql_languages: javascript-typescript,python,go
