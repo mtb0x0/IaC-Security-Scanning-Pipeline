@@ -1,0 +1,6 @@
+rules:
+  - id: synthetic-untrusted-eval
+    languages: [python]
+    severity: ERROR
+    message: Synthetic test for unsafe dynamic evaluation
+    pattern: eval(...)
