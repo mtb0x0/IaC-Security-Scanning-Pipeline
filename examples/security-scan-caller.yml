@@ -8,19 +8,14 @@ on:
     branches: [main, master]
   schedule:
     - cron: "0 0 * * 1" # Every Monday at 00:00 UTC.
+  workflow_dispatch:
 
-# Portable mode needs only contents: read. When enabling GitHub Code Scanning,
-# also grant actions: read and security-events: write here.
+# Portable mode needs only contents: read. No inherited secrets.
+# Raw reports are retained only for confirmed private repositories; all others get counts.
 permissions:
   contents: read
 
 jobs:
   security-scan:
-    # Pin to a release tag or commit SHA for production use when one is available.
+    # Development reference: replace @main with a reviewed full commit SHA before production use.
     uses: mtb0x0/IaC-Security-Scanning-Pipeline/.github/workflows/security-scan.yml@main
-    with:
-      # Keep only CodeQL-supported languages present in this repository.
-      codeql_languages: javascript-typescript,python,go
-      # Leave false for portable private-repository scans; set true only where
-      # GitHub Code Security/Code Scanning is available and enabled.
-      github_code_scanning_enabled: false

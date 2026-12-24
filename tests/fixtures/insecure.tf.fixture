@@ -1,0 +1,16 @@
+# Test input only: static scanner fixture. Never apply or deploy this file.
+resource "aws_s3_bucket" "synthetic" {
+  bucket = "synthetic-iac-report-fixture-do-not-deploy"
+}
+
+resource "aws_security_group" "synthetic" {
+  name = "static-scan-fixture-do-not-deploy"
+
+  ingress {
+    description = "Synthetic intentionally overbroad test rule"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}

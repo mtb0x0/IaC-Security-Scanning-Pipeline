@@ -1,0 +1,91 @@
+name: Security Scan with Code Scanning
+
+# Only call this workflow from confirmed private repositories with GitHub Code Scanning enabled.
+# Keeping privileged jobs out of the portable workflow prevents token elevation
+# when callers intentionally grant only contents: read.
+on:
+  workflow_call:
+    inputs:
+      codeql_languages:
+        description: Comma-separated CodeQL language identifiers present in the caller repository.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  confirm_private_caller:
+    name: Confirm private-only Code Scanning integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      PRIVATE_CALLER: ${{ github.event.repository.full_name == github.repository && github.event.repository.private == true && (github.event.repository.visibility == 'private' || github.event.repository.visibility == '') }}
+    steps:
+      - name: Reject public, internal or unconfirmed visibility
+        run: |
+          if [ "$PRIVATE_CALLER" != "true" ]; then
+            echo "::error::Detailed Code Scanning integration is private-only. Use security-scan.yml for public or unknown visibility."
+            exit 1
+          fi
+
+  portable:
+    name: Trivy scan and report
+    needs: confirm_private_caller
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      skip_semgrep: true
+
+  upload_trivy:
+    name: Publish Trivy SARIF to Code Scanning
+    needs: [confirm_private_caller, portable]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - name: Download this run's Trivy results
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: trivy-sarif
+          path: trivy-output
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: trivy-output/trivy-results.sarif
+          category: trivy
+
+  codeql:
+    name: CodeQL analysis
+    needs: confirm_private_caller
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ inputs.codeql_languages }}
+          queries: security-extended
+      - name: Autobuild compiled languages
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      - name: Publish CodeQL results
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: codeql

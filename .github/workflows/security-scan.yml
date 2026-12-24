@@ -6,13 +6,17 @@ on:
   workflow_call:
     inputs:
       codeql_languages:
-        description: Comma-separated CodeQL language identifiers to analyze.
+        description: Deprecated compatibility input; use the dedicated Code Scanning workflow.
         required: false
         type: string
         default: javascript-typescript,python,go
       github_code_scanning_enabled:
-        description: Upload SARIF to GitHub Code Scanning and use CodeQL (requires availability for the repository).
+        description: Deprecated compatibility input; use the dedicated Code Scanning workflow.
         required: false
+        type: boolean
+        default: false
+      skip_semgrep:
+        description: Skip Semgrep when the dedicated Code Scanning workflow uses CodeQL.
         type: boolean
         default: false
   push:
@@ -21,83 +25,125 @@ on:
     branches: [main, master]
   schedule:
     - cron: "0 0 * * 1" # Every Monday at 00:00 UTC.
+  workflow_dispatch:
 
-# Apply least-privilege permissions to every job in this workflow.
+# Portable callers require only repository read access. The privileged Code Scanning
+# integration lives in security-scan-codeql.yml, not in conditional jobs here.
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 jobs:
-  # This job runs independently and in parallel with the selected source scanner.
   trivy:
     name: Trivy filesystem scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
+      - name: Reject the retired integration switch
+        if: inputs.github_code_scanning_enabled
+        run: |
+          echo "::error::Use security-scan-codeql.yml for Code Scanning. See examples/security-scan-codeql-caller.yml."
+          exit 1
+
       - name: Check out repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-
-      # Scan dependencies, embedded secrets/API keys, and all supported IaC types.
-      - name: Scan with Trivy
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret,misconfig
-          severity: HIGH,CRITICAL
-          limit-severities-for-sarif: true
-          format: sarif
-          output: trivy-results.sarif
-          exit-code: "0" # Preserve report generation; policy gating can be added separately.
-          hide-progress: true
+          persist-credentials: false
 
-      - name: Generate human-readable Trivy report
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+      - name: Install pinned Trivy
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret,misconfig
-          severity: HIGH,CRITICAL
-          format: table
-          output: trivy-report.txt
-          exit-code: "0"
-          hide-progress: true
-          skip-setup-trivy: true
+          version: v0.77.0
+          cache: false
 
-      - name: Add Trivy results to job summary
-        if: always() && hashFiles('trivy-report.txt') != ''
+      # The installer handles setup; scanner output is redirected so that
+      # error messages, snippets and secret matches do not enter Actions logs.
+      - name: Scan current checkout without publishing findings
         run: |
-          echo '## Trivy HIGH/CRITICAL findings' >> "$GITHUB_STEP_SUMMARY"
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          if [ -s trivy-report.txt ]; then cat trivy-report.txt >> "$GITHUB_STEP_SUMMARY"; else echo 'No HIGH or CRITICAL findings.' >> "$GITHUB_STEP_SUMMARY"; fi
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if ! trivy --cache-dir "$RUNNER_TEMP/trivy-cache" fs \
+              --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
+              --skip-dirs .git --format sarif --exit-code 0 --quiet \
+              --output "$RUNNER_TEMP/trivy-results.sarif" . \
+              > "$RUNNER_TEMP/trivy-scan.log" 2>&1; then
+            echo "::error::Trivy scan execution failed. Scanner output withheld to prevent disclosure."
+            exit 1
+          fi
 
-      # Publish Trivy findings to Code scanning in the repository Security tab.
-      - name: Upload Trivy SARIF results
-        if: inputs.github_code_scanning_enabled && always() && hashFiles('trivy-results.sarif') != ''
-        uses: github/codeql-action/upload-sarif@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
+      - name: Aggregate Trivy result count without exposing raw findings
+        id: summary
+        env:
+          SCANNER: trivy
+        run: |
+          python3 - <<'PY_SUMMARY'
+          import json
+          import os
+          from pathlib import Path
+
+          scanner = os.environ["SCANNER"]
+          directory = Path(os.environ["RUNNER_TEMP"])
+          try:
+              report = json.loads((directory / f"{scanner}-results.sarif").read_text(encoding="utf-8"))
+              runs = report["runs"]
+              if report["version"] != "2.1.0" or not isinstance(runs, list) or not runs:
+                  raise ValueError
+              count = 0
+              for run in runs:
+                  results = run.get("results", [])
+                  if not isinstance(results, list) or any(not isinstance(result, dict) for result in results):
+                      raise ValueError
+                  count += len(results)
+          except (OSError, ValueError, KeyError, TypeError, AttributeError):
+              raise SystemExit("Scanner report missing or invalid. Raw output withheld.")
+          # Build a new document from a fixed schema. Never copy finding fields.
+          aggregate = {"schema_version": 1, "scanner": scanner, "total_findings": count}
+          (directory / f"{scanner}-summary.json").write_text(json.dumps(aggregate) + "\n", encoding="utf-8")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+              output.write(f"## {scanner} scan\n\nTotal reported findings: {count}\n")
+          print(f"{scanner}: {count} reported finding(s) (details withheld)")
+          PY_SUMMARY
+
+      - name: Publish aggregate Trivy report
+        if: always() && steps.summary.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          sarif_file: trivy-results.sarif
-          category: trivy
+          name: trivy-summary
+          path: ${{ runner.temp }}/trivy-summary.json
+          retention-days: 30
+          if-no-files-found: error
 
-      # Portable result storage works for private repositories without GitHub Code Security.
-      - name: Retain Trivy SARIF artifact
-        if: always() && hashFiles('trivy-results.sarif') != ''
+      - name: Generate readable report only for a confirmed private caller
+        id: private_report
+        if: github.event.repository.full_name == github.repository && github.event.repository.private == true && (github.event.repository.visibility == 'private' || github.event.repository.visibility == '')
+        run: |
+          if ! trivy --cache-dir "$RUNNER_TEMP/trivy-cache" fs \
+              --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
+              --skip-dirs .git --format table --exit-code 0 --quiet \
+              --output "$RUNNER_TEMP/trivy-report.txt" . \
+              > "$RUNNER_TEMP/trivy-private-scan.log" 2>&1; then
+            echo "::error::Trivy private report generation failed. Scanner output withheld."
+            exit 1
+          fi
+
+      - name: Retain detailed Trivy artifacts only for a confirmed private caller
+        if: always() && steps.private_report.outcome == 'success' && github.event.repository.full_name == github.repository && github.event.repository.private == true && (github.event.repository.visibility == 'private' || github.event.repository.visibility == '')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: trivy-sarif
           path: |
-            trivy-results.sarif
-            trivy-report.txt
+            ${{ runner.temp }}/trivy-results.sarif
+            ${{ runner.temp }}/trivy-report.txt
           retention-days: 30
           if-no-files-found: error
 
-  # Semgrep CE provides portable SAST for private repositories without GitHub Code Security.
+      - name: Remove temporary detailed outputs
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/trivy-results.sarif" "$RUNNER_TEMP/trivy-report.txt" \
+            "$RUNNER_TEMP/trivy-scan.log" "$RUNNER_TEMP/trivy-private-scan.log"
+
   semgrep:
     name: Semgrep CE source analysis
-    if: ${{ !inputs.github_code_scanning_enabled }}
+    if: ${{ !inputs.github_code_scanning_enabled && !inputs.skip_semgrep }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -106,6 +152,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -115,58 +163,81 @@ jobs:
       - name: Install pinned Semgrep CE
         run: python -m pip install --disable-pip-version-check semgrep==1.170.0
 
-      - name: Scan source code with Semgrep CE
-        run: semgrep scan --config p/security-audit --sarif --output semgrep-results.sarif --metrics off
-
-      - name: Generate human-readable Semgrep report
-        run: semgrep scan --config p/security-audit --output semgrep-report.txt --metrics off
-
-      - name: Add Semgrep results to job summary
-        if: always() && hashFiles('semgrep-report.txt') != ''
+      - name: Scan current checkout without publishing findings
         run: |
-          echo '## Semgrep CE findings' >> "$GITHUB_STEP_SUMMARY"
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          if [ -s semgrep-report.txt ]; then cat semgrep-report.txt >> "$GITHUB_STEP_SUMMARY"; else echo 'No findings.' >> "$GITHUB_STEP_SUMMARY"; fi
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if ! semgrep scan --strict --config p/security-audit --sarif --metrics off \
+              --output "$RUNNER_TEMP/semgrep-results.sarif" . \
+              > "$RUNNER_TEMP/semgrep-scan.log" 2>&1; then
+            echo "::error::Semgrep scan execution failed. Scanner output withheld to prevent disclosure."
+            exit 1
+          fi
 
-      - name: Retain Semgrep SARIF artifact
-        if: always() && hashFiles('semgrep-results.sarif') != ''
+      - name: Aggregate Semgrep result count without exposing raw findings
+        id: summary
+        env:
+          SCANNER: semgrep
+        run: |
+          python3 - <<'PY_SUMMARY'
+          import json
+          import os
+          from pathlib import Path
+
+          scanner = os.environ["SCANNER"]
+          directory = Path(os.environ["RUNNER_TEMP"])
+          try:
+              report = json.loads((directory / f"{scanner}-results.sarif").read_text(encoding="utf-8"))
+              runs = report["runs"]
+              if report["version"] != "2.1.0" or not isinstance(runs, list) or not runs:
+                  raise ValueError
+              count = 0
+              for run in runs:
+                  results = run.get("results", [])
+                  if not isinstance(results, list) or any(not isinstance(result, dict) for result in results):
+                      raise ValueError
+                  count += len(results)
+          except (OSError, ValueError, KeyError, TypeError, AttributeError):
+              raise SystemExit("Scanner report missing or invalid. Raw output withheld.")
+          # Build a new document from a fixed schema. Never copy finding fields.
+          aggregate = {"schema_version": 1, "scanner": scanner, "total_findings": count}
+          (directory / f"{scanner}-summary.json").write_text(json.dumps(aggregate) + "\n", encoding="utf-8")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+              output.write(f"## {scanner} scan\n\nTotal reported findings: {count}\n")
+          print(f"{scanner}: {count} reported finding(s) (details withheld)")
+          PY_SUMMARY
+
+      - name: Publish aggregate Semgrep report
+        if: always() && steps.summary.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: semgrep-summary
+          path: ${{ runner.temp }}/semgrep-summary.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Generate readable report only for a confirmed private caller
+        id: private_report
+        if: github.event.repository.full_name == github.repository && github.event.repository.private == true && (github.event.repository.visibility == 'private' || github.event.repository.visibility == '')
+        run: |
+          if ! semgrep scan --strict --config p/security-audit --metrics off \
+              --output "$RUNNER_TEMP/semgrep-report.txt" . \
+              > "$RUNNER_TEMP/semgrep-private-scan.log" 2>&1; then
+            echo "::error::Semgrep private report generation failed. Scanner output withheld."
+            exit 1
+          fi
+
+      - name: Retain detailed Semgrep artifacts only for a confirmed private caller
+        if: always() && steps.private_report.outcome == 'success' && github.event.repository.full_name == github.repository && github.event.repository.private == true && (github.event.repository.visibility == 'private' || github.event.repository.visibility == '')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semgrep-sarif
           path: |
-            semgrep-results.sarif
-            semgrep-report.txt
+            ${{ runner.temp }}/semgrep-results.sarif
+            ${{ runner.temp }}/semgrep-report.txt
           retention-days: 30
           if-no-files-found: error
 
-  # This job runs independently and in parallel with Trivy.
-  codeql:
-    name: CodeQL analysis
-    # Direct runs scan this workflow-only repository with portable scanners. CodeQL runs for callers
-    # where workflow_call supplies a real target-repository language configuration.
-    if: inputs.github_code_scanning_enabled && inputs.codeql_languages != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-
-      # Initialize all requested languages with the broader security query suite.
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
-        with:
-          # Use the caller's languages, or the local defaults for direct/scheduled runs.
-          languages: ${{ inputs.codeql_languages || 'javascript-typescript,python,go' }}
-          queries: security-extended
-
-      # Automatically build compiled languages such as Go; interpreted languages are extracted directly.
-      - name: Autobuild compiled languages
-        uses: github/codeql-action/autobuild@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
-
-      # Analyze the initialized databases and publish results to GitHub Security.
-      - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@eec0bff2f6c15bf3f1e8a0152f94d17664a06a06 # v4
-        with:
-          category: codeql
+      - name: Remove temporary detailed outputs
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/semgrep-results.sarif" "$RUNNER_TEMP/semgrep-report.txt" \
+            "$RUNNER_TEMP/semgrep-scan.log" "$RUNNER_TEMP/semgrep-private-scan.log"
